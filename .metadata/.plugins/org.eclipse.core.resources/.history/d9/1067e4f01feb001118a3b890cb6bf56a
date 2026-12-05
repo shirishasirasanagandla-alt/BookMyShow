@@ -1,0 +1,774 @@
+package com.alpha.theaterservice.service;
+
+import java.time.Duration;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+
+
+import com.alpha.theaterservice.Entity.Movie;
+import com.alpha.theaterservice.Entity.Seat;
+import com.alpha.theaterservice.Entity.Show;
+import com.alpha.theaterservice.Entity.Theatre;
+import com.alpha.theaterservice.Exception.JsonProcessingException;
+import com.alpha.theaterservice.Exception.MovieNotFoundException;
+import com.alpha.theaterservice.Exception.SeatAlreadySelectedException;
+import com.alpha.theaterservice.Exception.SeatNotAvailableException;
+import com.alpha.theaterservice.Exception.SeatNotFoundException;
+import com.alpha.theaterservice.Exception.ShowAlreadyExistsException;
+import com.alpha.theaterservice.Exception.ShowNotFoundException;
+import com.alpha.theaterservice.Exception.TheaterAlreadyExistWithContactException;
+import com.alpha.theaterservice.Exception.TheatreNotFoundException;
+
+import com.alpha.theaterservice.Repository.MovieRepository;
+import com.alpha.theaterservice.Repository.SeatRepository;
+import com.alpha.theaterservice.Repository.ShowRepository;
+import com.alpha.theaterservice.Repository.TheaterRepository;
+
+import com.alpha.theaterservice.dto.ConfirmTicketConsent;
+import com.alpha.theaterservice.dto.CreateShowDto;
+import com.alpha.theaterservice.dto.CreateTheaterDto;
+import com.alpha.theaterservice.dto.ResponseStructure;
+import com.alpha.theaterservice.dto.TheaterBookingRequestDto;
+import com.alpha.theaterservice.dto.UpdateShowDto;
+
+import tools.jackson.databind.ObjectMapper;
+
+@Service
+public class TheatreService {
+
+    @Autowired
+    private TheaterRepository theaterRepository;
+
+    @Autowired
+    private ShowRepository showRepository;
+
+    @Autowired
+    private MovieRepository movieRepository;
+
+    @Autowired
+    private SeatRepository seatRepo;
+
+    @Autowired
+    private StringRedisTemplate redisTemplate;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    @Qualifier("lockSeatsScript")
+    private DefaultRedisScript<Long> lockSeatsScript;
+
+    @Autowired
+    @Qualifier("releaseLockScript")
+    private DefaultRedisScript<Long> releaseLockScript;
+
+
+    // ================= CREATE THEATRE =================
+
+    public ResponseEntity<ResponseStructure<Theatre>> createAccount(
+            CreateTheaterDto info)
+            throws TheaterAlreadyExistWithContactException {
+
+        Optional<Theatre> theaterOptional =
+                theaterRepository.findByContactnumber(info.getContactnumber());
+
+        if (theaterOptional.isPresent()) {
+            throw new TheaterAlreadyExistWithContactException(
+                    "Theatre already exists with contact number: "
+                            + info.getContactnumber());
+        }
+
+        Theatre theater = new Theatre();
+
+        theater.setName(info.getName());
+        theater.setDescription(info.getDescription());
+        theater.setCity(info.getCity());
+        theater.setContactnumber(info.getContactnumber());
+        theater.setMailid(info.getMailid());
+        theater.setTotalscreens(info.getTotalscreens());
+        theater.setStatus("CLOSED");
+
+        Theatre savedTheater = theaterRepository.save(theater);
+
+        ResponseStructure<Theatre> response = new ResponseStructure<>();
+
+        response.setStatusCode(HttpStatus.CREATED.value());
+        response.setMessage("NEW THEATER CREATED SUCCESSFULLY");
+        response.setData(savedTheater);
+
+        return new ResponseEntity<>(response, HttpStatus.CREATED);
+    }
+
+
+    // ================= FIND THEATRE BY ID =================
+
+    public ResponseEntity<ResponseStructure<Theatre>> findTheaterById(
+            long id) throws TheatreNotFoundException {
+
+        Optional<Theatre> theaterOptional = theaterRepository.findById(id);
+
+        if (theaterOptional.isEmpty()) {
+            throw new TheatreNotFoundException(
+                    "Theater not found with id: " + id);
+        }
+
+        Theatre theater = theaterOptional.get();
+
+        ResponseStructure<Theatre> response = new ResponseStructure<>();
+
+        response.setStatusCode(HttpStatus.OK.value());
+        response.setMessage("THEATER FOUND SUCCESSFULLY");
+        response.setData(theater);
+
+        return new ResponseEntity<>(response, HttpStatus.OK);
+    }
+
+
+    // ================= DELETE THEATRE BY ID =================
+
+    public ResponseEntity<ResponseStructure<String>> deleteTheaterById(
+            long id) throws TheatreNotFoundException {
+
+        Optional<Theatre> theaterOptional = theaterRepository.findById(id);
+
+        if (theaterOptional.isEmpty()) {
+            throw new TheatreNotFoundException(
+                    "Theater not found with id: " + id);
+        }
+
+        theaterRepository.delete(theaterOptional.get());
+
+        ResponseStructure<String> response = new ResponseStructure<>();
+
+        response.setStatusCode(HttpStatus.OK.value());
+        response.setMessage("THEATER DELETED SUCCESSFULLY");
+        response.setData("Theater ID: " + id);
+
+        return new ResponseEntity<>(response, HttpStatus.OK);
+    }
+
+
+    // ================= CREATE SHOW + 100 SEATS =================
+
+    @Transactional
+    public ResponseEntity<ResponseStructure<Show>> createNewShow(
+            long theaterid,
+            CreateShowDto showdto)
+            throws ShowAlreadyExistsException,
+                   MovieNotFoundException,
+                   TheatreNotFoundException {
+
+        Optional<Theatre> theaterOptional =
+                theaterRepository.findById(theaterid);
+
+        if (theaterOptional.isEmpty()) {
+            throw new TheatreNotFoundException(
+                    "Theater not found with ID: " + theaterid);
+        }
+
+        Theatre theater = theaterOptional.get();
+
+        Optional<Show> existingShow =
+                showRepository.findByDateAndTimeAndScreennumberAndTheatre(
+                        showdto.getDate(),
+                        showdto.getTime(),
+                        showdto.getScreennumber(),
+                        theater);
+
+        if (existingShow.isPresent()) {
+            throw new ShowAlreadyExistsException(
+                    "Show already exists in this screen at this date and time");
+        }
+
+        Optional<Movie> movieOptional =
+                movieRepository.findById(showdto.getMovieId());
+
+        if (movieOptional.isEmpty()) {
+            throw new MovieNotFoundException(
+                    "Movie not found with ID: " + showdto.getMovieId());
+        }
+
+        Movie movie = movieOptional.get();
+
+        Show show = new Show();
+
+        show.setTitle(showdto.getTitle());
+        show.setDescription(showdto.getDescription());
+        show.setLanguage(showdto.getLanguage());
+        show.setTime(showdto.getTime());
+        show.setDate(showdto.getDate());
+        show.setDuration(showdto.getDuration());
+        show.setScreennumber(showdto.getScreennumber());
+
+        show.setMovie(movie);
+        show.setTheatre(theater);
+
+        theater.getAllplyingshows().add(show);
+
+        Show savedShow = showRepository.save(show);
+
+        createSeats(savedShow);
+
+        theaterRepository.save(theater);
+
+        ResponseStructure<Show> response = new ResponseStructure<>();
+
+        response.setStatusCode(HttpStatus.CREATED.value());
+        response.setMessage("SHOW CREATED SUCCESSFULLY");
+        response.setData(savedShow);
+
+        return new ResponseEntity<>(response, HttpStatus.CREATED);
+    }
+
+
+    // ================= GENERATE 100 SEATS =================
+
+    public void createSeats(Show show) {
+
+        List<Seat> seats = new ArrayList<>();
+
+        // Silver: A, B, C
+        for (char row = 'A'; row <= 'C'; row++) {
+            for (int number = 1; number <= 10; number++) {
+                seats.add(new Seat(
+                        row + "" + number,
+                        "Silver",
+                        show,
+                        "available"));
+            }
+        }
+
+        // Gold: D, E, F
+        for (char row = 'D'; row <= 'F'; row++) {
+            for (int number = 1; number <= 10; number++) {
+                seats.add(new Seat(
+                        row + "" + number,
+                        "Gold",
+                        show,
+                        "available"));
+            }
+        }
+
+        // Diamond: G, H, I, J
+        for (char row = 'G'; row <= 'J'; row++) {
+            for (int number = 1; number <= 10; number++) {
+                seats.add(new Seat(
+                        row + "" + number,
+                        "Diamond",
+                        show,
+                        "available"));
+            }
+        }
+
+        System.out.println("Total seats created: " + seats.size());
+
+        seatRepo.saveAll(seats);
+
+        System.out.println("Seats saveAll executed");
+        System.out.println("========== CREATE SEATS END ==========");
+    }
+
+
+    // ================= GENERATE SEATS FOR EXISTING SHOW =================
+
+    @Transactional
+    public ResponseEntity<ResponseStructure<String>> generateSeatsForExistingShow(
+            long showid) {
+
+        Optional<Show> showOptional = showRepository.findById(showid);
+
+        if (showOptional.isEmpty()) {
+            throw new ShowNotFoundException(
+                    "Show not found with ID: " + showid);
+        }
+
+        Show show = showOptional.get();
+
+        List<Seat> existingSeats = seatRepo.findByShow_Id(showid);
+
+        if (existingSeats != null && !existingSeats.isEmpty()) {
+            throw new RuntimeException(
+                    "Seats already exist for Show ID: " + showid
+                            + ". Total seats: " + existingSeats.size());
+        }
+
+        createSeats(show);
+
+        ResponseStructure<String> response = new ResponseStructure<>();
+
+        response.setStatusCode(HttpStatus.CREATED.value());
+        response.setMessage("SEATS GENERATED SUCCESSFULLY");
+        response.setData("100 seats created for Show ID: " + showid);
+
+        return new ResponseEntity<>(response, HttpStatus.CREATED);
+    }
+
+
+    // ================= FIND ALL PLAYING SHOWS =================
+
+    public ResponseEntity<ResponseStructure<List<Show>>> findAllPlayingShows(
+            long theaterid) {
+
+        Optional<Theatre> theaterOptional =
+                theaterRepository.findById(theaterid);
+
+        if (theaterOptional.isEmpty()) {
+            throw new TheatreNotFoundException(
+                    "Theater not found with ID: " + theaterid);
+        }
+
+        Theatre theater = theaterOptional.get();
+
+        List<Show> shows = theater.getAllplyingshows();
+
+        if (shows.isEmpty()) {
+            throw new ShowNotFoundException(
+                    "No shows are available in this theater");
+        }
+
+        ResponseStructure<List<Show>> response = new ResponseStructure<>();
+
+        response.setStatusCode(HttpStatus.OK.value());
+        response.setMessage("SHOWS FETCHED SUCCESSFULLY");
+        response.setData(shows);
+
+        return new ResponseEntity<>(response, HttpStatus.OK);
+    }
+
+
+    // ================= FIND SHOW BY ID =================
+
+    public ResponseEntity<ResponseStructure<Show>> findShow(
+            long showid) {
+
+        Optional<Show> showOptional = showRepository.findById(showid);
+
+        if (showOptional.isEmpty()) {
+            throw new ShowNotFoundException(
+                    "Show not found with ID: " + showid);
+        }
+
+        Show show = showOptional.get();
+
+        ResponseStructure<Show> response = new ResponseStructure<>();
+
+        response.setStatusCode(HttpStatus.OK.value());
+        response.setMessage("SHOW FETCHED SUCCESSFULLY");
+        response.setData(show);
+
+        return new ResponseEntity<>(response, HttpStatus.OK);
+    }
+
+
+    // ================= UPDATE SHOW =================
+
+    @Transactional
+    public ResponseEntity<ResponseStructure<Show>> updateShow(
+            long sid,
+            UpdateShowDto dto)
+            throws ShowNotFoundException,
+                   ShowAlreadyExistsException {
+
+        Optional<Show> showOptional = showRepository.findById(sid);
+
+        if (showOptional.isEmpty()) {
+            throw new ShowNotFoundException(
+                    "Show not found with ID: " + sid);
+        }
+
+        Show show = showOptional.get();
+
+        boolean exists = showRepository
+                .existsByDateAndTimeAndScreennumberAndTheatreAndIdNot(
+                        dto.getDate(),
+                        dto.getTime(),
+                        dto.getScreennumber(),
+                        show.getTheatre(),
+                        sid);
+
+        if (exists) {
+            throw new ShowAlreadyExistsException(
+                    "Show already exists on this date, time and screen");
+        }
+
+        show.setDate(dto.getDate());
+        show.setTime(dto.getTime());
+        show.setScreennumber(dto.getScreennumber());
+
+        Show updatedShow = showRepository.save(show);
+
+        ResponseStructure<Show> response = new ResponseStructure<>();
+
+        response.setStatusCode(HttpStatus.OK.value());
+        response.setMessage("SHOW UPDATED SUCCESSFULLY");
+        response.setData(updatedShow);
+
+        return new ResponseEntity<>(response, HttpStatus.OK);
+    }
+
+
+    // ================= FIND MOVIE =================
+
+    public ResponseEntity<ResponseStructure<List<Movie>>> findMovie(
+            String moviename) {
+
+        List<Movie> movies =
+                movieRepository.findByTitleContainingIgnoreCase(moviename);
+
+        if (movies.isEmpty()) {
+            throw new MovieNotFoundException(
+                    "No movie found with title: " + moviename);
+        }
+
+        ResponseStructure<List<Movie>> response = new ResponseStructure<>();
+
+        response.setStatusCode(HttpStatus.OK.value());
+        response.setMessage("MOVIES FOUND SUCCESSFULLY");
+        response.setData(movies);
+
+        return new ResponseEntity<>(response, HttpStatus.OK);
+    }
+
+
+    // ================= FIND THEATRES BY MOVIE, LANGUAGE, DATE =================
+
+    public ResponseEntity<ResponseStructure<List<Theatre>>>
+            findTheatersByMovieLanguageAndDate(
+                    String moviename,
+                    String language,
+                    LocalDate date) {
+
+        List<Show> shows =
+                showRepository
+                    .findByDateAndLanguageIgnoreCaseAndMovie_TitleContainingIgnoreCase(
+                            date, language, moviename);
+
+        Map<Long, Theatre> theatreMap = new LinkedHashMap<>();
+
+        for (Show show : shows) {
+            Theatre theatre = show.getTheatre();
+
+            if (theatre != null) {
+                theatreMap.put(theatre.getId(), theatre);
+            }
+        }
+
+        List<Theatre> theatres =
+                new ArrayList<>(theatreMap.values());
+
+        ResponseStructure<List<Theatre>> response =
+                new ResponseStructure<>();
+
+        response.setStatusCode(HttpStatus.OK.value());
+
+        response.setMessage(
+                theatres.isEmpty()
+                        ? "NO THEATRES FOUND"
+                        : "THEATRES FOUND SUCCESSFULLY");
+
+        response.setData(theatres);
+
+        return new ResponseEntity<>(response, HttpStatus.OK);
+    }
+
+
+    // ================= SELECT AVAILABLE SEATS =================
+
+    public List<Seat> selectseat(long showid) {
+
+        Optional<Show> showOptional = showRepository.findById(showid);
+
+        if (showOptional.isEmpty()) {
+            throw new ShowNotFoundException(
+                    "Show not found with ID: " + showid);
+        }
+
+        List<Seat> availableSeats =
+                seatRepo.findByShow_IdAndStatus(showid, "available");
+
+        if (availableSeats.isEmpty()) {
+            throw new RuntimeException(
+                    "No available seats for this show");
+        }
+
+        return availableSeats;
+    }
+
+
+    // ================= BOOK / FREEZE SEATS IN DATABASE =================
+
+    @Transactional
+    public List<Seat> bookSeats(
+            long showid,
+            List<String> seatnos) {
+
+        if (seatnos == null || seatnos.isEmpty()) {
+            throw new RuntimeException(
+                    "Please select at least one seat");
+        }
+
+        Set<String> uniqueSeats = new HashSet<>(seatnos);
+
+        if (uniqueSeats.size() != seatnos.size()) {
+            throw new RuntimeException(
+                    "Duplicate seat numbers selected");
+        }
+
+        Optional<Show> showOptional = showRepository.findById(showid);
+
+        if (showOptional.isEmpty()) {
+            throw new ShowNotFoundException(
+                    "Show not found with ID: " + showid);
+        }
+
+        List<Seat> seats =
+                seatRepo.findByShow_IdAndSeatnoIn(showid, seatnos);
+
+        if (seats.size() != seatnos.size()) {
+            throw new RuntimeException(
+                    "Some selected seats do not exist for this show");
+        }
+
+        for (Seat seat : seats) {
+            if (!"available".equalsIgnoreCase(seat.getStatus())) {
+                throw new RuntimeException(
+                        "Seat " + seat.getSeatno()
+                                + " is already frozen or booked");
+            }
+        }
+
+        for (Seat seat : seats) {
+            seat.setStatus("frozen");
+        }
+
+        return seatRepo.saveAll(seats);
+    }
+
+
+    // ================= FETCH AVAILABLE DATABASE SEATS =================
+
+    public ResponseEntity<ResponseStructure<List<Seat>>> selectSeats(
+            long showid) {
+
+        Optional<Show> showOptional = showRepository.findById(showid);
+
+        if (showOptional.isEmpty()) {
+            throw new ShowNotFoundException(
+                    "Show not found with ID: " + showid);
+        }
+
+        List<Seat> allSeats = seatRepo.findByShow_Id(showid);
+
+        List<Seat> availableSeats = new ArrayList<>();
+
+        if (allSeats != null) {
+            for (Seat seat : allSeats) {
+                if (seat.getStatus() != null
+                        && seat.getStatus().equalsIgnoreCase("available")) {
+                    availableSeats.add(seat);
+                }
+            }
+        }
+
+        ResponseStructure<List<Seat>> response = new ResponseStructure<>();
+
+        response.setStatusCode(HttpStatus.OK.value());
+        response.setMessage("AVAILABLE DATABASE SEATS FOUND SUCCESSFULLY");
+        response.setData(availableSeats);
+
+        return new ResponseEntity<>(response, HttpStatus.OK);
+    }
+
+
+    public ResponseEntity<ResponseStructure<ConfirmTicketConsent>> lockSeat(
+            TheaterBookingRequestDto dto) {
+
+        Show show = showRepository.findById(dto.getShowid())
+                .orElseThrow(() -> new ShowNotFoundException(
+                        "Show not found with ID: " + dto.getShowid()));
+
+        if (dto.getSeats() == null || dto.getSeats().isEmpty()) {
+            throw new SeatNotFoundException("Please select seats");
+        }
+
+        if (new HashSet<>(dto.getSeats()).size() != dto.getSeats().size()) {
+            throw new SeatNotFoundException("Duplicate seats selected");
+        }
+
+        List<Seat> seats = seatRepo.findByShow_IdAndSeatnoIn(
+                dto.getShowid(), dto.getSeats());
+
+        if (seats.size() != dto.getSeats().size()) {
+            throw new SeatNotFoundException(
+                    "One or more seats were not found for this show");
+        }
+
+        for (Seat seat : seats) {
+            if (!"available".equalsIgnoreCase(seat.getStatus())) {
+                throw new SeatNotAvailableException(
+                        "Seat " + seat.getSeatno() + " is not available");
+            }
+        }
+
+        String customerId = String.valueOf(dto.getCustid());
+
+        String bookingKey = "booking:" + dto.getShowid() + ":" + customerId;
+
+        String customerMutex = "bookingmutex:" + dto.getShowid() + ":" + customerId;
+
+        Boolean mutexAcquired = redisTemplate.opsForValue().setIfAbsent(
+                customerMutex, customerId, Duration.ofSeconds(10));
+
+        if (!Boolean.TRUE.equals(mutexAcquired)) {
+            throw new SeatAlreadySelectedException(
+                    "Your previous seat selection is being processed");
+        }
+
+        List<String> seatKeys = new ArrayList<>();
+        boolean locksAcquired = false;
+
+        try {
+
+            for (String seatno : dto.getSeats()) {
+                seatKeys.add("lockseat:" + dto.getShowid() + ":" + seatno);
+            }
+
+            Long result = redisTemplate.execute(
+                    lockSeatsScript,
+                    seatKeys,
+                    customerId,
+                    "120");
+
+            if (result == null) {
+                throw new SeatAlreadySelectedException(
+                        "Redis lock operation failed");
+            }
+
+            if (result != 0L) {
+                int index = result.intValue() - 1;
+
+                throw new SeatAlreadySelectedException(
+                        "Seat " + dto.getSeats().get(index)
+                                + " is already selected");
+            }
+
+            locksAcquired = true;
+
+            String existingJson = redisTemplate.opsForValue().get(bookingKey);
+
+            ConfirmTicketConsent consent;
+
+            if (existingJson != null) {
+                consent = objectMapper.readValue(
+                        existingJson, ConfirmTicketConsent.class);
+            } else {
+                consent = new ConfirmTicketConsent();
+            }
+
+            Set<String> selectedSeats = new LinkedHashSet<>();
+
+            if (consent.getSeatNoAndCategory() != null
+                    && !consent.getSeatNoAndCategory().isBlank()) {
+
+                selectedSeats.addAll(Arrays.asList(
+                        consent.getSeatNoAndCategory().split(",\\s*")));
+            }
+
+            for (Seat seat : seats) {
+                selectedSeats.add(seat.getSeatno() + " - " + seat.getCategory());
+            }
+
+            String seatDetails = String.join(", ", selectedSeats);
+
+            int totalSelectedSeats = selectedSeats.size();
+
+            consent.setMovieName(show.getMovie().getTitle());
+            consent.setDate(show.getDate());
+            consent.setTime(show.getTime());
+            consent.setLanguage(show.getLanguage());
+
+            consent.setSeatNoAndCategory(seatDetails);
+            consent.setNoOfSeats(totalSelectedSeats);
+
+            consent.setTheaterName(show.getTheatre().getName());
+            consent.setScreenNo(show.getScreennumber());
+            consent.setCustno(customerId);
+
+            int ticketPrice = show.getPrice() * totalSelectedSeats;
+            int convenienceFees = 0;
+
+            consent.setTicketPrice(ticketPrice);
+            consent.setConvinienceFees(convenienceFees);
+            consent.setTotalPrice(ticketPrice + convenienceFees);
+
+            String updatedJson = objectMapper.writeValueAsString(consent);
+
+            if (existingJson == null) {
+                redisTemplate.opsForValue().set(
+                        bookingKey, updatedJson, Duration.ofMinutes(2));
+            } else {
+                Long remainingTime = redisTemplate.getExpire(
+                        bookingKey, TimeUnit.SECONDS);
+
+                if (remainingTime == null || remainingTime <= 0) {
+                    throw new RuntimeException("Booking selection has expired");
+                }
+
+                redisTemplate.opsForValue().set(
+                        bookingKey, updatedJson, Duration.ofSeconds(remainingTime));
+            }
+
+            ResponseStructure<ConfirmTicketConsent> response =
+                    new ResponseStructure<>();
+
+            response.setStatusCode(HttpStatus.OK.value());
+            response.setMessage("TICKET CONSENT GENERATED SUCCESSFULLY");
+            response.setData(consent);
+
+            return new ResponseEntity<>(response, HttpStatus.OK);
+
+        } catch (Exception e) {
+
+            if (locksAcquired && !seatKeys.isEmpty()) {
+                redisTemplate.execute(releaseLockScript, seatKeys, customerId);
+            }
+
+            if (e instanceof SeatAlreadySelectedException) {
+                throw (SeatAlreadySelectedException) e;
+            }
+
+            if (e instanceof SeatNotFoundException) {
+                throw (SeatNotFoundException) e;
+            }
+
+            if (e instanceof SeatNotAvailableException) {
+                throw (SeatNotAvailableException) e;
+            }
+
+            throw new RuntimeException("Unable to lock seats: " + e.getMessage(), e);
+
+        } finally {
+            redisTemplate.delete(customerMutex);
+        }
+    }
+}

@@ -1,0 +1,25 @@
+package com.alpha.theaterservice.dto;
+
+import java.util.List;
+
+public class SeatRowDto {
+
+    private String rowName;
+    private List<SeatLayoutDto> seats;
+
+    public String getRowName() {
+        return rowName;
+    }
+
+    public void setRowName(String rowName) {
+        this.rowName = rowName;
+    }
+
+    public List<SeatLayoutDto> getSeats() {
+        return seats;
+    }
+
+    public void setSeats(List<SeatLayoutDto> seats) {
+        this.seats = seats;
+    }
+}

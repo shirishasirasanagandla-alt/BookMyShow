@@ -1,0 +1,172 @@
+
+package com.alpha.customerservice.controller;
+
+import java.time.LocalDate;
+import java.util.List;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import com.alpha.customerservice.Entity.Customer;
+import com.alpha.customerservice.Entity.Ticket;
+
+import com.alpha.customerservice.dto.AvailableSeatsResponseDto;
+import com.alpha.customerservice.dto.BookSeatDto;
+import com.alpha.customerservice.dto.BookTicketRequestDto;
+import com.alpha.customerservice.dto.BookingResponseDto;
+import com.alpha.customerservice.dto.CreateCustomerDto;
+import com.alpha.customerservice.dto.MovieResponseDto;
+import com.alpha.customerservice.dto.ResponseStructure;
+import com.alpha.customerservice.dto.SeatResponseDto;
+import com.alpha.customerservice.dto.TheatreResponseDto;
+import com.alpha.customerservice.dto.TicketHistoryDto;
+import com.alpha.customerservice.service.CustomerService;
+
+@RestController
+@RequestMapping("/customer")
+public class CustomerController {
+
+    @Autowired
+    private CustomerService customerService;
+
+
+    // 1. CREATE CUSTOMER ACCOUNT
+//    http://localhost:8036/customer/createAccount
+    @PostMapping("/createAccount")
+    public ResponseEntity<ResponseStructure<Customer>> createAccount(
+            @RequestBody CreateCustomerDto dto) {
+
+        return customerService.createAccount(dto);
+    }
+
+
+    // 2. GET CUSTOMER BY ID
+//    http://localhost:8036/customer/getCustomer?id=1
+    @GetMapping("/getCustomer")
+    public ResponseEntity<ResponseStructure<Customer>> getCustomer(
+            @RequestParam long id) {
+
+        return customerService.getCustomer(id);
+    }
+
+
+    // 3. DELETE CUSTOMER
+    @DeleteMapping("/deleteCustomer")
+//    http://localhost:8036/customer/deleteCustomer?id=1
+    public ResponseEntity<ResponseStructure<String>> deleteCustomer(
+            @RequestParam long id) {
+
+        return customerService.deleteCustomer(id);
+    }
+
+
+    // 4. FIND MOVIE
+//    http://localhost:8036/customer/findMovie?moviename=Pushpa
+    @GetMapping("/findMovie")
+    public ResponseStructure<List<MovieResponseDto>> findMovie(
+            @RequestParam String moviename) {
+
+        return customerService.findMovie(moviename);
+    }
+    @PostMapping("/saveTicket")
+    public ResponseEntity<ResponseStructure<Ticket>> saveTicket(
+            @RequestParam long customerid,
+            @RequestParam long showid,
+            @RequestParam String seatno,
+            @RequestParam String totalamount) {
+
+        return customerService.saveTicket(
+                customerid, showid, seatno, totalamount);
+    }
+
+    // 5. FIND THEATERS BY MOVIE, LANGUAGE AND DATE
+//    http://localhost:8036/customer/findTheaters?moviename=Pushpa&language=Telugu&date=2026-11-26
+    @GetMapping("/findTheaters")
+    public ResponseEntity<ResponseStructure<List<TheatreResponseDto>>>
+    findTheatersByMovieAndLanguageAndDate(
+            @RequestParam String moviename,
+            @RequestParam String language,
+            @RequestParam LocalDate date) {
+
+        ResponseStructure<List<TheatreResponseDto>> response =
+                customerService.findTheatersByMovieAndLanguageAndDate(
+                        moviename, language, date);
+
+        return ResponseEntity.ok(response);
+    }
+
+
+    // 6. SELECT SEATS
+//    http://localhost:8036/customer/selectSeats?showid=1
+    @GetMapping("/selectSeats")
+    public SeatResponseDto[] selectseat(
+            @RequestParam long showid) {
+
+        return customerService.selectseat(showid);
+    }
+
+
+    // 7. BUY / LOCK SEAT
+//    http://localhost:8036/customer/buyTickets?customerid=1&showid=1&seatno=A1
+    @GetMapping("/buyticket")
+    public ResponseEntity<ResponseStructure<String>> buyTicket(
+            @RequestParam long customerid,
+            @RequestParam long showid,
+            @RequestParam String seatno) {
+
+        return customerService.buyTickets(customerid, showid, seatno);
+    }
+
+
+    // 8. LOCK SEATS USING DTO
+//    http://localhost:8036/customer/bookSeat
+    @PostMapping("/bookSeat")
+    public ResponseEntity<ResponseStructure<String>> bookSeat(
+            @RequestBody BookSeatDto dto) {
+
+        return customerService.bookSeat(dto);
+    }
+
+
+    // 9. PAYMENT
+//    http://localhost:8036/customer/bookTicket/payment?ticketid=1
+    @PostMapping("/bookTicket/payment")
+    public ResponseEntity<Ticket> bookTicketPayment(
+            @RequestParam long ticketid) {
+
+        Ticket ticket =
+                customerService.bookTicketPayment(ticketid);
+
+        return new ResponseEntity<>(ticket, HttpStatus.OK);
+    }
+
+
+    // 10. BUY TICKET WITH TEMPORARY REDIS LOCK
+//    http://localhost:8036/customer/buyTicket
+    @PostMapping("/buyTicket")
+    public BookingResponseDto buyTicket(
+            @RequestBody BookTicketRequestDto dto) {
+
+        return customerService.buyTicket(dto);
+    }
+
+
+    // 11. AVAILABLE SEATS AFTER REDIS CHECK
+//    http://localhost:8036/customer/availableSeats?showid=1
+    @GetMapping("/availableSeats")
+    public ResponseEntity<ResponseStructure<AvailableSeatsResponseDto>>
+    getAvailableSeatsAfterRedisCheck(
+            @RequestParam long showid) {
+
+        return customerService.getAvailableSeatsAfterRedisCheck(showid);
+    }
+    @GetMapping("/ticketpurchase/history")
+    public ResponseEntity<ResponseStructure<List<TicketHistoryDto>>> getTicketPurchaseHistory(
+            @RequestParam("custmorid") Long customerid) {
+
+        return customerService.getTicketPurchaseHistory(customerid);
+    }
+
+}

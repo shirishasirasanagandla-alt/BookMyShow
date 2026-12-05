@@ -1,0 +1,235 @@
+
+package com.alpha.theaterservice.controller;
+
+import java.time.LocalDate;
+import java.util.List;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.alpha.theaterservice.Entity.Movie;
+import com.alpha.theaterservice.Entity.Seat;
+import com.alpha.theaterservice.Entity.Show;
+import com.alpha.theaterservice.Entity.Theatre;
+import com.alpha.theaterservice.Exception.TheaterAlreadyExistWithContactException;
+import com.alpha.theaterservice.Exception.TheatreNotFoundException;
+import com.alpha.theaterservice.dto.ConfirmTicketConsent;
+import com.alpha.theaterservice.dto.CreateShowDto;
+import com.alpha.theaterservice.dto.CreateTheaterDto;
+import com.alpha.theaterservice.dto.ResponseStructure;
+import com.alpha.theaterservice.dto.TheaterBookingRequestDto;
+import com.alpha.theaterservice.dto.UpdateShowDto;
+import com.alpha.theaterservice.service.AdminService;
+import com.alpha.theaterservice.service.TheatreService;
+
+@RestController
+@RequestMapping("/theatre")
+public class TheatreController {
+
+    @Autowired
+    private TheatreService theatreService;
+
+    @Autowired
+    private AdminService adminService;
+
+    // 1. CREATE THEATRE
+    // POST /theatre/create
+    @PostMapping("/create")
+    public ResponseEntity<ResponseStructure<Theatre>> createTheatre(
+            @RequestBody CreateTheaterDto dto)
+            throws TheaterAlreadyExistWithContactException {
+
+        return theatreService.createAccount(dto);
+    }
+
+    // 2. GET THEATRE BY ID
+    // GET /theatre/get/1
+    @GetMapping("/get/{id}")
+    public ResponseEntity<ResponseStructure<Theatre>> getTheatre(
+            @PathVariable long id)
+            throws TheatreNotFoundException {
+
+        return theatreService.findTheaterById(id);
+    }
+
+    // 3. DELETE THEATRE BY ID
+    // DELETE /theatre/delete/1
+    @DeleteMapping("/delete/{id}")
+    public ResponseEntity<ResponseStructure<String>> deleteTheatre(
+            @PathVariable long id)
+            throws TheatreNotFoundException {
+
+        return theatreService.deleteTheaterById(id);
+    }
+
+    // 4. FIND ALL MOVIES
+    // GET /theatre/allMovies
+    @GetMapping("/allMovies")
+    public ResponseEntity<ResponseStructure<List<Movie>>> findAllMovies() {
+        return adminService.findAllMovies();
+    }
+
+    // 5. CREATE SHOW
+    // POST /theatre/createShow?theaterid=1
+    @PostMapping("/createShow")
+    public ResponseEntity<ResponseStructure<Show>> createNewShow(
+            @RequestParam long theaterid,
+            @RequestBody CreateShowDto showdto) {
+
+        return theatreService.createNewShow(theaterid, showdto);
+    }
+
+    // 6. GENERATE SEATS FOR EXISTING SHOW
+    // POST /theatre/generateSeats?showid=1
+    @PostMapping("/generateSeats")
+    public ResponseEntity<ResponseStructure<String>> generateSeatsForExistingShow(
+            @RequestParam long showid) {
+
+        return theatreService.generateSeatsForExistingShow(showid);
+    }
+
+    // 7. FIND ALL PLAYING SHOWS
+    // GET /theatre/findAllPlayingShows?theaterid=1
+    @GetMapping("/findAllPlayingShows")
+    public ResponseEntity<ResponseStructure<List<Show>>> findAllPlayingShows(
+            @RequestParam long theaterid) {
+
+        return theatreService.findAllPlayingShows(theaterid);
+    }
+
+    // 8. FIND SHOW BY ID
+    // GET /theatre/Findshow?showid=1
+    @GetMapping("/Findshow")
+    public ResponseEntity<ResponseStructure<Show>> findShow(
+            @RequestParam long showid) {
+
+        return theatreService.findShow(showid);
+    }
+
+    // 9. UPDATE SHOW
+    // PUT /theatre/updateShow?showid=1
+    @PutMapping("/updateShow")
+    public ResponseEntity<ResponseStructure<Show>> updateShow(
+            @RequestParam long showid,
+            @RequestBody UpdateShowDto dto) {
+
+        return theatreService.updateShow(showid, dto);
+    }
+
+    // 10. FIND MOVIE BY NAME
+    // GET /theatre/findMovie?moviename=Pushpa
+    @GetMapping("/findMovie")
+    public ResponseEntity<ResponseStructure<List<Movie>>> findMovie(
+            @RequestParam String moviename) {
+
+        return theatreService.findMovie(moviename);
+    }
+
+    // 11. FIND THEATRES BY MOVIE, LANGUAGE AND DATE
+    // GET /theatre/buytickets?moviename=Pushpa&language=Telugu&date=2026-11-25
+    @GetMapping("/buytickets")
+    public ResponseEntity<ResponseStructure<List<Theatre>>> findTheatersByMovieLanguageAndDate(
+            @RequestParam String moviename,
+            @RequestParam String language,
+            @RequestParam LocalDate date) {
+
+        return theatreService.findTheatersByMovieLanguageAndDate(
+                moviename, language, date);
+    }
+
+    // 12. SELECT AVAILABLE DATABASE SEATS
+    // GET /theatre/selectSeats?showid=1
+    @GetMapping("/selectSeats")
+    public ResponseEntity<ResponseStructure<List<Seat>>> selectSeats(
+            @RequestParam long showid) {
+
+        return theatreService.selectSeats(showid);
+    }
+
+    // 13. BOOK / FREEZE DATABASE SEATS
+    // POST /theatre/bookSeats?showid=1
+    @PostMapping("/bookSeats")
+    public List<Seat> bookSeats(
+            @RequestParam long showid,
+            @RequestBody List<String> seatnos) {
+
+        return theatreService.bookSeats(showid, seatnos);
+    }
+
+ // 14. TEMPORARILY LOCK SEATS IN REDIS
+ // POST /theatre/lockSeats
+
+    @PostMapping("/lockSeats")
+    public ResponseEntity<ResponseStructure<ConfirmTicketConsent>> lockSeats(
+            @RequestBody TheaterBookingRequestDto dto) {
+
+        return theatreService.lockSeat(dto);
+    }
+
+ // 15. DELETE SHOW
+ // DELETE /theatre/show/delete?theaterid=1&showid=1
+
+ @DeleteMapping("/show/delete")
+ public ResponseEntity<ResponseStructure<String>> deleteShow(
+         @RequestParam long theaterid,
+         @RequestParam long showid) {
+
+     return theatreService.deleteShow(theaterid, showid);
+ }
+
+
+ // 16. FIND SHOWS
+ // GET /theatre/show/findbymovie?theaterid=1
+
+ @GetMapping("/show/findbymovie")
+ public ResponseEntity<ResponseStructure<List<Show>>> findShowsByMovie(
+         @RequestParam long theaterid) {
+
+     return theatreService.findShowsByMovie(theaterid);
+ }
+
+
+ // 17. FIND SHOWS BY DATE
+ // GET /theatre/show/findbydate?theaterid=1&date=2026-11-25
+
+ @GetMapping("/show/findbydate")
+ public ResponseEntity<ResponseStructure<List<Show>>> findShowsByDate(
+         @RequestParam long theaterid,
+         @RequestParam LocalDate date) {
+
+     return theatreService.findShowsByDate(theaterid, date);
+ }
+
+
+ // 18. FIND SHOWS BY SCREEN
+ // GET /theatre/show/findbyscreen?theaterid=1&screennumber=1
+
+ @GetMapping("/show/findbyscreen")
+ public ResponseEntity<ResponseStructure<List<Show>>> findShowsByScreen(
+         @RequestParam long theaterid,
+         @RequestParam int screennumber) {
+
+     return theatreService.findShowsByScreen(theaterid, screennumber);
+ }
+
+
+ // 19. GET SHOW DETAILS
+ // GET /theatre/show/getshowdetails?theaterid=1&showid=1
+
+ @GetMapping("/show/getshowdetails")
+ public ResponseEntity<ResponseStructure<Show>> getShowDetails(
+         @RequestParam long theaterid,
+         @RequestParam long showid) {
+
+     return theatreService.getShowDetails(theaterid, showid);
+ }
+}

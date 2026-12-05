@@ -1,0 +1,115 @@
+    }
+
+
+    // UPDATE SHOW - PARTIAL UPDATE
+    public ResponseEntity<ResponseStructure<Show>> UpdateShow(long showid, UpdateShowDto dto) {
+        Show show = showRepository.findById(showid)
+                .orElseThrow(() -> new RuntimeException("Show not found with ID: " + showid));
+        if (dto.getDate() != null) show.setDate(dto.getDate());
+        if (dto.getTime() != null) show.setTime(dto.getTime());
+        if (dto.getScreennumber() > 0) show.setScreennumber(dto.getScreennumber());
+        return response(HttpStatus.OK, "SHOW UPDATED SUCCESSFULLY", showRepository.save(show));
+    }
+
+
+    // DELETE SHOW (verify theatre ownership)
+    public ResponseEntity<ResponseStructure<String>> deleteShow(long theaterid, long showid) {
+        Theatre theatre = theaterRepository.findById(theaterid)
+                .orElseThrow(() -> new RuntimeException("Theatre not found with ID: " + theaterid));
+        Show show = showRepository.findById(showid)
+                .orElseThrow(() -> new RuntimeException("Show not found with ID: " + showid));
+        if (show.getTheatre() == null || show.getTheatre().getId() != theaterid)
+            throw new RuntimeException("This show does not belong to the given theatre");
+        showRepository.delete(show);
+        return response(HttpStatus.OK, "SHOW DELETED SUCCESSFULLY", "Show ID " + showid + " deleted from Theatre ID " + theaterid);
+    }
+
+
+    // SHOWS BY THEATRE
+    public ResponseEntity<ResponseStructure<List<Show>>> findShowsByMovie(long theaterid) {
+        theaterRepository.findById(theaterid)
+                .orElseThrow(() -> new RuntimeException("Theatre not found with ID: " + theaterid));
+        List<Show> shows = showRepository.findByTheatre_Id(theaterid);
+        return response(HttpStatus.OK, "SHOWS FOUND SUCCESSFULLY", shows);
+    }
+
+
+    // SHOWS BY DATE
+    public ResponseEntity<ResponseStructure<List<Show>>> findShowsByDate(long theaterid, LocalDate date) {
+        theaterRepository.findById(theaterid)
+                .orElseThrow(() -> new RuntimeException("Theatre not found with ID: " + theaterid));
+        List<Show> shows = showRepository.findByTheatre_IdAndDate(theaterid, date);
+        return response(HttpStatus.OK, "SHOWS FOUND SUCCESSFULLY FOR THE GIVEN DATE", shows);
+    }
+
+
+    // SHOWS BY SCREEN
+    public ResponseEntity<ResponseStructure<List<Show>>> findShowsByScreen(long theaterid, int screennumber) {
+        theaterRepository.findById(theaterid)
+                .orElseThrow(() -> new RuntimeException("Theatre not found with ID: " + theaterid));
+        List<Show> shows = showRepository.findByTheatre_IdAndScreennumber(theaterid, screennumber);
+        return response(HttpStatus.OK, "SHOWS FOUND SUCCESSFULLY FOR THE GIVEN SCREEN", shows);
+    }
+
+
+    // SHOW DETAILS + THEATRE OWNERSHIP CHECK
+    public ResponseEntity<ResponseStructure<Show>> getShowDetails(long theaterid, long showid) {
+        theaterRepository.findById(theaterid)
+                .orElseThrow(() -> new RuntimeException("Theatre not found with ID: " + theaterid));
+        Show show = showRepository.findById(showid)
+                .orElseThrow(() -> new RuntimeException("Show not found with ID: " + showid));
+        if (show.getTheatre() == null || show.getTheatre().getId() != theaterid)
+            throw new RuntimeException("This show does not belong to the given theatre");
+        return response(HttpStatus.OK, "SHOW DETAILS FETCHED SUCCESSFULLY", show);
+    }
+
+
+    // CLEAR REDIS BOOKING AND RELEASE CUSTOMER'S LOCKS
+    public void clearRedisBooking(long showid, long custid) {
+        String bookingKey = "booking:" + showid + ":" + custid;
+        String json = redisTemplate.opsForValue().get(bookingKey);
+        if (json == null) return;
+        ConfirmTicketConsent consent = objectMapper.readValue(json, ConfirmTicketConsent.class);
+        if (consent.getSeatNoAndCategory() != null) {
+            String[] selectedSeats = consent.getSeatNoAndCategory().split(",\\s*");
+            for (String seatDetail : selectedSeats) {
+                String seatno = seatDetail.split("\\s*-\\s*")[0].trim();
+                String key = "lockseat:" + showid + ":" + seatno;
+                redisTemplate.execute(releaseLockScript, List.of(key), String.valueOf(custid));
+            }
+        }
+        redisTemplate.delete(bookingKey);
+    }
+
+
+    // FETCH CONSENT FOR A PARTICULAR SHOW + CUSTOMER
+    public ConfirmTicketConsent getBookingConsent(long showid, long custid) {
+        String bookingKey = "booking:" + showid + ":" + custid;
+        String json = redisTemplate.opsForValue().get(bookingKey);
+        if (json == null) throw new RuntimeException("Booking selection not found or expired");
+        return objectMapper.readValue(json, ConfirmTicketConsent.class);
+    }
+
+
+    // FETCH CONSENT BY CUSTOMER ID (find first booking key)
+    public ResponseEntity<ResponseStructure<ConfirmTicketConsent>> getConfirmTicketConsent(long customerId) {
+        Set<String> keys = redisTemplate.keys("booking:*:" + customerId);
+        if (keys == null || keys.isEmpty()) {
+            throw new RuntimeException("Booking not found or expired for customerId: " + customerId + ". Please book seats again, then pay immediately.");
+        }
+        String json = redisTemplate.opsForValue().get(keys.iterator().next());
+        if (json == null) throw new RuntimeException("Booking expired for customerId: " + customerId);
+        ConfirmTicketConsent consent = objectMapper.readValue(json, ConfirmTicketConsent.class);
+        return response(HttpStatus.OK, "TICKET CONSENT FETCHED SUCCESSFULLY", consent);
+    }
+
+
+    // Generic response builder to reduce repeated response boilerplate
+    private <T> ResponseEntity<ResponseStructure<T>> response(HttpStatus status, String message, T data) {
+        ResponseStructure<T> body = new ResponseStructure<>();
+        body.setStatusCode(status.value());
+        body.setMessage(message);
+        body.setData(data);
+        return new ResponseEntity<>(body, status);
+    }
+ 

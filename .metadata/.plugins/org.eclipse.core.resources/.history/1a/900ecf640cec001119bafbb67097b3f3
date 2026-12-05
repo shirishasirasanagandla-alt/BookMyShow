@@ -1,0 +1,21 @@
+package com.alpha.theaterservice.Repository;
+
+import java.util.List;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import com.alpha.theaterservice.Entity.Seat;
+
+@Repository
+public interface SeatRepository extends JpaRepository<Seat, Long> {
+
+    // Find seats by show ID and seat status
+    List<Seat> findByShow_IdAndStatus(long showid, String status);
+
+    // Find specific seats belonging to a show
+    List<Seat> findByShow_IdAndSeatnoIn(long showid, List<String> seatnos);
+
+    // Find all seats belonging to a show
+    List<Seat> findByShow_Id(long showid);
+}

@@ -1,0 +1,23 @@
+package com.alpha.theaterservice.dto;
+
+
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+
+public class TicketCancellationDetailsDto {
+
+    private long ticketid;
+    private String username;
+    private String moviename;
+    private String seatno;
+    private LocalDate showdate;
+    private LocalTime showtime;
+    private String totalamount;
+    private LocalDate bookingdate;
+    private String status;
+    private LocalDateTime cancellationdate;
+
+    // Getters and Setters
+}

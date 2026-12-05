@@ -1,0 +1,14 @@
+package com.alpha.customerservice.repository;
+
+import java.util.List;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import com.alpha.customerservice.Entity.Ticket;
+@Repository
+public interface TicketRepository extends JpaRepository<Ticket, Long>{
+
+	List<Ticket> findByCustomer_Id(long custmorid);
+
+}
